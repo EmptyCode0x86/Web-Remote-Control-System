@@ -1,10 +1,10 @@
-# OffCode Web Remote Control System 0.7 🌐
+# OffCode Web Remote Control System 0.8 🌐
 
 
 The **Web Remote Control System** is a high-performance, completely free, and self-hosted platform that lets you manage Windows devices directly from any web browser. Combining a lightweight Windows Agent with a modern Blazor-based control panel, you can monitor and control remote computers in real-time securely.
 
 ## ✨ Features
-* **AES-256 GCM Encryption:** All sensitive data is encrypted end-to-end.
+* **AES-256 GCM Encryption:** Sensitive hub payloads (commands, device lists, file metadata, screenshots, etc.) are encrypted at the application layer; transport should use HTTPS/WSS in production.
 * **Live Stream & Interactive Control:** View the remote desktop and interact with the mouse/keyboard in real time.
 * **Chat:** Real-time two-way chat window between the dashboard administrator and the remote agent's user, complete with customizable administrator nickname and message history.
 * **Share Screen (Public Viewer):** Generate a public, anonymous link to securely share the live stream of the remote device with others without giving them dashboard access.
@@ -49,13 +49,16 @@ The **Web Remote Control System** is a high-performance, completely free, and se
 | **JWT tokens** | HS256 (HMAC-SHA256), configurable expiry (5–240 min), mandatory strong key in production |
 | **JWT signing key** | Enforced minimum 32 chars; weak/default keys blocked at startup in production mode |
 | **API authentication** | JWT Bearer token with `DashboardAccess` claim required for all admin endpoints |
-| **SignalR hub auth** | `DashboardHubAuthorizationFilter` — all methods require `dashboard_access: true` claim |
-| **AES key validation** | App refuses to start if `AES_MASTER_KEY_HEX` is missing or not exactly 256 bits |
+| **SignalR hub auth** | `DashboardHubAuthorizationFilter` — admin hub methods require `dashboard_access: true` JWT claim; agent methods (`ConnectAsDevice`, `ReceiveEncryptedFromAgent`) are explicitly allow-listed for unauthenticated agents |
+| **AES key validation** | App refuses to start if `AES_MASTER_KEY_HEX` is missing or not exactly 256 bits (enforced identically on BackEnd, FrontEnd, and RemoteAgent — no insecure development fallback) |
+| **Per-agent encryption keys** | Each Remote Agent stub built via Server Manager gets its own randomly generated AES-256 key + `AgentKeyId`, registered in `BackEnd/AgentKeys.json` (hot-reloaded, no restart needed). Leaking a single agent binary no longer exposes the traffic of every other connected device — the shared `AES_MASTER_KEY_HEX` remains only for the BackEnd↔FrontEnd Dashboard channel, which is never distributed externally. Legacy agents without `AgentKeyId` keep working via automatic fallback to the shared key when allowed by config. |
+| **Per-stub connect token** | Each new stub also receives a unique `AGENT_CONNECT_TOKEN` (256-bit random hex) embedded in the trailer/`.env` and registered in `BackEnd/AgentKeys.json` alongside `AgentKeyId`. The BackEnd validates this token on `ConnectAsDevice` before registering the device — preventing identity spoofing on the open hub method. Validation activates per registry entry (legacy `AgentKeys.json` rows without `connectToken` stay allowed until updated). `AgentSecurity:RequireConnectToken` (`false` in dev, `true` in production) blocks legacy agents without tokens. Token comparison uses `CryptographicOperations.FixedTimeEquals` on decoded hex bytes. Use **HTTPS/WSS** in production so the connect token is not visible on the wire. |
+| **Encrypted hub tunnel** | Sensitive admin↔BackEnd and agent↔BackEnd payloads travel as AES-GCM inside generic hub targets (`ReceiveEncryptedFromAdmin`, `ReceiveEncryptedFromAgent`, `ReceiveEncryptedPacket`) so method names and ciphertext — not business JSON — appear on the network. |
 | **SQL injection** | Entity Framework Core parameterized queries only |
 | **Error handling** | Internal exception details never exposed to HTTP clients; full details in server logs only |
 | **Audit logging** | SQLite event log — action, IP, UserAgent, risk level (Low/Medium/High/Critical), PII-masked |
 | **Brute force detection** | Automatic suspicious pattern detection (>10 failed logins or >5 rate-limit hits per hour) |
-| **Timing-safe comparison** | `FixedTimeEquals` used for admin secret verification (constant-time XOR loop) |
+| **Timing-safe comparison** | `FixedTimeEquals` used for admin secret verification and per-stub connect token validation (constant-time byte comparison) |
 | **CORS** | Configurable `ALLOWED_ORIGINS`; wildcard `*` blocked in production by default |
 
 ### 🖥️ FrontEnd-Level Security
@@ -92,8 +95,8 @@ Follow these steps to set up your self-hosted remote control server and create y
    * **Encryption key:** Ensure **`AES_MASTER_KEY_HEX`** is set (64 hex chars) on BackEnd, FrontEnd, and agents before real use — repository samples may ship with an **empty** placeholder so secrets are not baked into the repo.
 
 3. **Generate the Agent (Stub):**
-   Click the **"Create remote agent file"** button in the Server Manager. This will compile a custom `.exe` file (stub) embedded with your specific server details and encryption keys. 
-   * *Note: Running this generated agent file on a target Windows computer will establish the secure remote connection back to your web dashboard.*
+   Click the **"Create remote agent file"** button in the Server Manager. This will compile a custom `.exe` file (stub) embedded with your server details, a unique per-agent AES-256 key (`AgentKeyId`), and a per-stub connect token (`AGENT_CONNECT_TOKEN`). Both are registered automatically in `BackEnd/AgentKeys.json` (hot-reloaded by the running BackEnd). 
+   * *Note: Running this generated agent file on a target Windows computer will establish the secure remote connection back to your web dashboard. Rebuild stubs after security updates so they include the latest connect-token flow.*
 
 ---
 
@@ -116,7 +119,7 @@ If you intend to control devices over the internet (outside your local home netw
 
 ## 🔒 Security & Deployment
 
-Because this is a self-hosted solution, you have full control over your data. For production deployment over the internet, it is highly recommended to use a reverse proxy (like Nginx or Cloudflare) to utilize HTTPS/WSS for an extra layer of transport security, in addition to the built-in AES-256 payload encryption.
+Because this is a self-hosted solution, you have full control over your data. For production deployment over the internet, it is highly recommended to use a reverse proxy (like Nginx or Cloudflare) to utilize **HTTPS/WSS** for transport security — this protects the dashboard JWT, the per-stub `AGENT_CONNECT_TOKEN` sent during agent registration, and all SignalR traffic — in addition to the built-in AES-256 application-layer payload encryption. Set `AgentSecurity:RequireConnectToken` to `true` in production (`appsettings.Production.json`) only after all deployed stubs have been rebuilt with connect tokens.
 
 ### Nginx Configuration Example
 If you are deploying behind Nginx on Windows or Linux, use the following template to properly route WebSocket (SignalR) and HTTP traffic. 
@@ -195,6 +198,13 @@ https://www.dev-offcode.com/RemoteControl.html
 ## CHANGELOG:
 
 
+**05/07/2026**
+**VER: 0.8**
+
+* Security: **Agent encryption & identity (v2)** — Server Manager now generates a unique **AES-256 key**, **AgentKeyId**, and **AGENT_CONNECT_TOKEN** (256-bit random hex) for each new stub. All three are embedded in the stub trailer/`.env` and registered in `BackEnd/AgentKeys.json` (hot-reloaded via `AgentKeyStore`, no BackEnd restart). Per-agent keys limit blast radius: leaking one stub no longer decrypts every agent's traffic (the shared `AES_MASTER_KEY_HEX` remains BackEnd↔FrontEnd dashboard only). **Connect token** closes identity spoofing on the anonymous `ConnectAsDevice` hub method: the BackEnd validates the token with constant-time hex comparison before registration; new agents call `ConnectAsDevice` directly over TLS. Validation activates per registry entry (legacy rows without `connectToken` still work until updated). The encrypted `ReceiveEncryptedFromAgent` → `ConnectAsDevice` bypass is restricted when `AgentSecurity:RequireConnectToken` is `true` (`false` in dev, `true` in `appsettings.Production.json`). **Production:** rebuild all agent stubs after upgrading the BackEnd, then enable `RequireConnectToken=true`. Use **HTTPS/WSS** so the connect token is not visible on the wire. LoadTester supports direct token-based registration.
+* Fixed: **FrontEnd Hardcoded Dev Fallback Key Removed** — The FrontEnd's encryption service previously fell back to a hardcoded AES key when `ASPNETCORE_ENVIRONMENT=Development` and `AES_MASTER_KEY_HEX` was unset. It now fails fast and refuses to start without a valid key, matching the BackEnd and RemoteAgent behavior exactly.
+
+
 **20/06/2026**
 **VER: 0.7**
 
@@ -203,6 +213,7 @@ https://www.dev-offcode.com/RemoteControl.html
 * Improved: **Live Stream Cursor Visibility** — The real system cursor from the agent machine is now rendered directly into captured livestream frames, including scaled captures.
 * Improved: **Live Stream Smoothness** — Streaming lag/stutter has been significantly reduced with pipeline optimizations, resulting in much smoother playback and fewer frame hiccups.
 * Fixed: **Remote Control Right Click** — Right-click from dashboard now correctly executes as right-click on the agent side, and right mouse button no longer triggers left-button down/up drag events.
+
 
 
 **18/06/2026**
