@@ -1,4 +1,4 @@
-# OffCode Web Remote Control System 0.8 🌐
+# OffCode Web Remote Control System 0.9 🌐
 
 
 The **Web Remote Control System** is a high-performance, completely free, and self-hosted platform that lets you manage Windows devices directly from any web browser. Combining a lightweight Windows Agent with a modern Blazor-based control panel, you can monitor and control remote computers in real-time securely.
@@ -7,7 +7,7 @@ The **Web Remote Control System** is a high-performance, completely free, and se
 * **AES-256 GCM Encryption:** Sensitive hub payloads (commands, device lists, file metadata, screenshots, etc.) are encrypted at the application layer; transport should use HTTPS/WSS in production.
 * **Live Stream & Interactive Control:** View the remote desktop and interact with the mouse/keyboard in real time.
 * **Chat:** Real-time two-way chat window between the dashboard administrator and the remote agent's user, complete with customizable administrator nickname and message history.
-* **Share Screen (Public Viewer):** Generate a public, anonymous link to securely share the live stream of the remote device with others without giving them dashboard access.
+* **Share Screen (Public Viewer):** Generate a public, anonymous link to securely share the live stream of the remote device with others without giving them dashboard access. Choose a custom expiry (hours + minutes) or **No time limit**; expired links show a clear message to viewers and stop relaying frames automatically.
 * **Streaming File Manager:** Transfer large files efficiently without hitting memory limits; browse all ready drives (fixed, removable, network) and jump to common folders (e.g. Desktop, Documents, Downloads, Program Files, AppData); click-to-open navigation with upload target following the current path; optional **Upload and run** toggle to open uploaded files automatically on the agent; **File Search** by name with wildcard and recursive subdirectory support.
 * **Desktop Screenshot:** Capture preview in the control panel; **Close Image** dismisses the preview without leaving the page.
 * **Task Manager & Process Blocker:** View active processes and manage them directly from the web interface. Block specific applications by name so the remote agent instantly kills them upon startup. Setting persists even if the browser dashboard is closed.
@@ -20,6 +20,9 @@ The **Web Remote Control System** is a high-performance, completely free, and se
   * **Scheduled Script Execution:** Set an exact date and time for scripts to run automatically on the agent, managed by the backend server even if the browser dashboard is closed.
 * **System Telemetry:** Monitor detailed hardware and software metrics (CPU, RAM, OS version, network info) through the Computer Info dashboard. **Startup Programs** panel now includes a **Remove** button on each row — deletes the entry directly from the Windows Registry (`HKCU` / `HKLM`) or the startup folder. The agent must run as Administrator to remove `HKLM` entries; the result is reported back with a toast notification.
 * **Device History:** Track and manage previously connected devices for quicker reconnection.
+* **Real-time Device Ping:** Connected devices list shows live round-trip latency (ms) between the backend and each online agent, updated every ~10 seconds with color-coded indicators.
+* **Telegram Notifications (Optional):** Receive a Telegram message when any device comes online. Configure bot token and chat ID from **Agent settings** (global setting); includes in-modal setup help and a test message button.
+* **Telegram Bot Commands:** Send `/Get_info` in the configured Telegram chat to fetch **Computer Info** from an online device (device selection prompt when multiple devices are connected). Only messages from the configured chat ID are processed.
 * **Agent Settings (Auto Startup Name):** In Agent settings, enabling Windows auto startup now opens a modal where you can set a custom startup name (default: `RemoteControlAgent`).
 * **Dashboard Lock (Optional):** Password gate for the admin panel (`/authentication/login`) with settings at `/authentication/settings`. The password is stored only as a secure hash on the server. The Blazor app uses a **cookie** session; successful verification also issues a short-lived **JWT** (Bearer) for **SignalR** and protected **REST** APIs (`DashboardAccess`). Agent file-transfer HTTP endpoints (`agent-download` / `agent-upload`) stay **anonymous** so agents can pull/push files. Lock **configure** requires either an authenticated dashboard session or **`DASHBOARD_LOCK_ADMIN_SECRET`**. With lock **on**, unauthenticated users are not shown dashboard pages. With lock **off**, `/authentication/continue` can establish the session without a password. Lock settings include a **Dashboard** shortcut to the devices page (`/devices`).
 * **Remove Agent:** Disconnect a device from the dashboard and trigger remote uninstall of the agent **executable** on the target PC; if the agent is offline, the request is **queued in SQLite** and runs when it reconnects.
@@ -49,11 +52,12 @@ The **Web Remote Control System** is a high-performance, completely free, and se
 | **JWT tokens** | HS256 (HMAC-SHA256), configurable expiry (5–240 min), mandatory strong key in production |
 | **JWT signing key** | Enforced minimum 32 chars; weak/default keys blocked at startup in production mode |
 | **API authentication** | JWT Bearer token with `DashboardAccess` claim required for all admin endpoints |
-| **SignalR hub auth** | `DashboardHubAuthorizationFilter` — admin hub methods require `dashboard_access: true` JWT claim; agent methods (`ConnectAsDevice`, `ReceiveEncryptedFromAgent`) are explicitly allow-listed for unauthenticated agents |
+| **SignalR hub auth** | `DashboardHubAuthorizationFilter` — admin hub methods require `dashboard_access: true` JWT claim; agent methods (`ConnectAsDevice`, `ReceiveEncryptedFromAgent`, `Pong`) and anonymous share viewer method (`JoinShare`) are explicitly allow-listed |
 | **AES key validation** | App refuses to start if `AES_MASTER_KEY_HEX` is missing or not exactly 256 bits (enforced identically on BackEnd, FrontEnd, and RemoteAgent — no insecure development fallback) |
 | **Per-agent encryption keys** | Each Remote Agent stub built via Server Manager gets its own randomly generated AES-256 key + `AgentKeyId`, registered in `BackEnd/AgentKeys.json` (hot-reloaded, no restart needed). Leaking a single agent binary no longer exposes the traffic of every other connected device — the shared `AES_MASTER_KEY_HEX` remains only for the BackEnd↔FrontEnd Dashboard channel, which is never distributed externally. Legacy agents without `AgentKeyId` keep working via automatic fallback to the shared key when allowed by config. |
-| **Per-stub connect token** | Each new stub also receives a unique `AGENT_CONNECT_TOKEN` (256-bit random hex) embedded in the trailer/`.env` and registered in `BackEnd/AgentKeys.json` alongside `AgentKeyId`. The BackEnd validates this token on `ConnectAsDevice` before registering the device — preventing identity spoofing on the open hub method. Validation activates per registry entry (legacy `AgentKeys.json` rows without `connectToken` stay allowed until updated). `AgentSecurity:RequireConnectToken` (`false` in dev, `true` in production) blocks legacy agents without tokens. Token comparison uses `CryptographicOperations.FixedTimeEquals` on decoded hex bytes. Use **HTTPS/WSS** in production so the connect token is not visible on the wire. |
+| **Per-stub connect token** | Each new stub also receives a unique `AGENT_CONNECT_TOKEN` (256-bit random hex) embedded in the trailer/`.env` and registered in `BackEnd/AgentKeys.json` alongside `AgentKeyId`. The BackEnd validates this token on `ConnectAsDevice` before registering the device — preventing identity spoofing on the open hub method. Validation activates per registry entry (legacy `AgentKeys.json` rows without `connectToken` stay allowed until updated). `AgentSecurity:RequireConnectToken` (`false` in dev, `true` in production) blocks legacy agents without tokens. When `true`, agents sending an unknown `agentKeyId` (not found in the registry) are also rejected — closing a bypass where an attacker could skip token validation by sending any unrecognized ID. Token comparison uses `CryptographicOperations.FixedTimeEquals` on decoded hex bytes. Use **HTTPS/WSS** in production so the connect token is not visible on the wire. |
 | **Encrypted hub tunnel** | Sensitive admin↔BackEnd and agent↔BackEnd payloads travel as AES-GCM inside generic hub targets (`ReceiveEncryptedFromAdmin`, `ReceiveEncryptedFromAgent`, `ReceiveEncryptedPacket`) so method names and ciphertext — not business JSON — appear on the network. |
+| **Replay protection** | In-memory `ReplayCache` tracking packet fingerprints (SHA-256 of the GCM nonce/tag slice) combined with a 60-second `packet.Timestamp` validation window. Stale or duplicate packages are discarded on both BackEnd and RemoteAgent sides to prevent replay attacks. Max age is configurable via `ReplayProtection:MaxAgeSeconds` in `appsettings.json`. |
 | **SQL injection** | Entity Framework Core parameterized queries only |
 | **Error handling** | Internal exception details never exposed to HTTP clients; full details in server logs only |
 | **Audit logging** | SQLite event log — action, IP, UserAgent, risk level (Low/Medium/High/Critical), PII-masked |
@@ -168,6 +172,13 @@ http {
 ```
 *Note: The C# backend and frontend natively support `X-Forwarded-For` and `X-Forwarded-Proto` headers, so they will automatically log the true client IP even behind the proxy.*
 
+### HTTPS over direct IP (self-signed)
+
+For testing or deployment without a domain, use TLS on nginx with a self-signed certificate (IP in SAN). Full step-by-step guide, Server Manager sync checklist, and ready-made config:
+
+- [`docs/ngnixTLS_SalausOhje.md`](docs/ngnixTLS_SalausOhje.md)
+- [`docs/nginx-https-ip.conf`](docs/nginx-https-ip.conf)
+
 
 ## ⚖️ Legal Disclaimer & Terms of Use
 
@@ -196,6 +207,18 @@ https://www.dev-offcode.com/RemoteControl.html
 ---
 
 ## CHANGELOG:
+
+
+**10/07/2026**
+**VER: 0.9**
+
+* Added: **Share Link Expiry** — Live Stream share links can now have a configurable lifetime. In the stream toolbar, set **Hours** and **Minutes** or enable **No time limit**. The backend registers sessions in `ShareSessionService`; `ShareExpiryService` expires them and notifies viewers via `ShareExpired`. Admin UI shows a countdown while sharing. Server validates links on `JoinShare` and `BroadcastSharedFrame` (1 min – 7 days, or unlimited).
+* Added: **Real-time Device Ping** — `DevicePingService` pings connected agents every 10 s; agents respond with `Pong`; RTT is shown in the connected devices list (`PingMs`, color-coded). Cleartext ping IDs only (no sensitive payload).
+* Added: **Telegram Notifications** — Optional global setting in **Agent settings**: Telegram message when a device comes online. Settings persisted in `telegram-settings.json` (hot-reload); REST API `api/telegram/settings` + test endpoint; in-modal BotFather setup help.
+* Added: **Telegram `/Get_info` Command** — `TelegramCommandService` polls Bot API `getUpdates`; `/Get_info` requests Computer Info from an online agent (multi-device selection in chat). Responses routed via hub (`SendComputerInfoRequestToAgentAsync`, `telegram-` requestId prefix). Only the configured chat ID is accepted.
+* Fixed: **Share Screen anonymous join** — `JoinShare` added to hub anonymous allow-list so public viewers can connect without dashboard JWT.
+* Security: **Replay Attack Protection (EncryptedPacket)** — All incoming `EncryptedPacket` messages are now protected against replay attacks on both the BackEnd and RemoteAgent sides. A new `ReplayCache` (in-memory nonce-cache, `BackEnd/Security/ReplayCache.cs` and `RemoteAgent/Security/ReplayCache.cs`) registers the SHA-256 fingerprint of every received encrypted blob; an identical blob is rejected immediately. In addition, `packet.Timestamp` is validated against a configurable time window (default **60 seconds**, tunable via `ReplayProtection:MaxAgeSeconds` in `appsettings.json`) — stale packets are dropped with a warning log. Validation runs in `DeviceControlHub.ReceiveEncryptedFromAdmin`, `DeviceControlHub.ReceiveEncryptedFromAgent` and `SignalRService.HandleReceiveEncryptedPacketAsync`. AES-GCM already guaranteed confidentiality and integrity; `ReplayCache` adds **freshness** so a captured valid ciphertext (e.g. a shutdown or kill-process command) cannot be replayed later.
+* Security: **ConnectAsDevice bypass fix** — Fixed a security vulnerability in `DeviceControlHub.ConnectAsDevice`. When `AgentSecurity:RequireConnectToken` was set to `true`, an attacker could bypass the enforcement by sending any unknown `agentKeyId` — `TryGetConnectToken` returned `false` for the unknown ID, causing the code to skip token validation and allow the connection as a legacy agent. Added an `else if (requireToken)` branch inside the `agentKeyId` block: if `agentKeyId` is provided but not found in the `AgentKeys.json` registry in strict mode, the connection is now rejected with `HubException("Unauthorized")` and a warning is logged (`ConnectAsDevice: unknown agentKeyId rejected`). The attacker would still need the shared `AES_MASTER_KEY_HEX` to communicate, but the `RequireConnectToken` enforcement now correctly covers all cases.
 
 
 **05/07/2026**
