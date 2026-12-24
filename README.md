@@ -229,8 +229,8 @@ https://www.dev-offcode.com/RemoteControl.html
 ## CHANGELOG:
 
 
-**24/12/2026**
-**VER: 1.2**
+**25/12/2026**
+**VER: 1.1**
 
 * Added: **App Blocker (Android)** — Dashboard Live Control panel for Android devices. Always-blocked apps plus weekday/time schedules. Config stored on the phone (`SetAppBlockerConfig`). Requires Accessibility.
 * Added: **Android Remote Chat** — Dashboard Open Chat opens `ChatActivity` on the phone over the same encrypted hub tunnel as Windows chat.
@@ -240,14 +240,6 @@ https://www.dev-offcode.com/RemoteControl.html
 * Added: **Server Manager Nginx switch** — Optional reverse-proxy mode. Reads the user’s `nginx.conf` for public listen ports, can start `nginx.exe`, and points Open site / CORS / `BACKEND_URL` at those ports. Nginx is not required for the product to work.
 * Improved: **Open site** — Always opens `/authentication/login` on the chosen (or nginx public) frontend port.
 * Note: Published BackEnd loads `AgentKeys.json` from its working directory (`Build_Release\BackEnd`). Rebuild stubs after a backend restart so keys and tokens match.
-
-
-**05/08/2026**
-**VER: 1.1**
-
-* Added: **Android Agent (MobileRemote)** — Kotlin companion agent for the same SignalR hub. Live screen stream (MediaProjection), remote touch via Accessibility, File Manager (encrypted chunk transfer), foreground keep-alive, Server Manager **Create remote agent mobile** stub (`assets/agent.env` + apksigner). Connected Devices shows platform/model. Build via `MobileRemote\build-release.bat` → `Build_Release\Mobile\MobileRemote.apk`. Details: [`MobileRemote/README.md`](MobileRemote/README.md).
-* Added: **Track GPS** — Android-only dashboard page (`/track-gps/{deviceId}`) with Leaflet + OpenStreetMap. Encrypted hub methods `RequestDeviceLocation` / `StopDeviceLocation` / `DeviceLocationUpdate`; live updates ~15 s while the page is open. FrontEnd CSP allows cdnjs Leaflet assets and OSM tile images.
-* Note: Windows `ConnectAsDevice` must send `platform` and `model` arguments (7 total) — SignalR does not support optional hub parameters; rebuild Windows stubs after related BackEnd changes.
 
 
 **11/07/2026**
